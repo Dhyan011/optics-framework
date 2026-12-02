@@ -1201,12 +1201,16 @@ def build_server(toolset: str | None = None) -> "FastMCP":
         llm_provider: Annotated[str, Field(description="Self-heal LLM engine.")] = "",
         llm_model: Annotated[str, Field(description="Self-heal LLM model.")] = "",
         strict_element_match: Annotated[bool, Field(description="No fuzzy text matches.")] = False,
+        api_data: Annotated[dict[str, Any] | None, Field(
+            description="Inline API definitions for invoke_api, as {\"api\": {\"collections\": ...}}."
+        )] = None,
     ) -> Any:
         capabilities = _session_caps(driver, app, capabilities)
         config = _session_config(
             driver, url, capabilities, elements_sources, text_detection=text_detection,
             image_detection=image_detection, project_path=project_path or None, ai_self_heal=ai_self_heal,
             llm_provider=llm_provider or None, llm_model=llm_model or None, strict_element_match=strict_element_match,
+            api_data=api_data,
         )
         return await _start(driver, app, config, _setup_lines(driver, capabilities))
 
@@ -1281,6 +1285,18 @@ def build_server(toolset: str | None = None) -> "FastMCP":
         action = Action("open", target=app, text=app, present=expect_present, absent=expect_absent)
         return await _act(action, "diff", session_id)
 
+    async def invoke_api(
+        api_identifier: Annotated[str, Field(description="Collection and API name, such as shop.get_order.")],
+        session_id: _SID = "",
+    ) -> Any:
+        """Call an API defined in the api_data passed to start_session."""
+        async def call(sid: str, _slot: _Slot) -> Any:
+            return _result(await expose_api.run_keyword_endpoint(
+                sid, "invoke_api", {"api_identifier": api_identifier}
+            ))
+
+        return await _guarded(session_id, call)
+
     async def check(
         present: Annotated[list[str], Field(description="Texts, refs or locators on screen.")] = [],  # noqa: B006
         absent: Annotated[list[str], Field(description="Texts or refs not on screen.")] = [],  # noqa: B006
@@ -1339,6 +1355,7 @@ def build_server(toolset: str | None = None) -> "FastMCP":
         (scroll, acting, "Scroll or swipe the screen, or until a text shows."),
         (press_key, acting, "Press a key: back, Enter, Escape or a device key."),
         (launch_app, acting, "Open an app, or navigate the browser to a URL."),
+        (invoke_api, acting, "Call an API defined in api_data when starting the session."),
         (batch, acting,
          "Run several tap, type_text and press_key steps in one call, such as filling a form; stops at the first failure."),
         (check, reading, "Verdict on what is on the screen: assert or verify texts."),
