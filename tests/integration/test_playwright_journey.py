@@ -233,6 +233,58 @@ async def test_mcp_session_offers_unique_locators_for_the_suite():
             await client.call_tool("terminate_session", {"session_id": session_id})
 
 
+async def test_mcp_session_can_call_an_inline_api_definition():
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+
+    class _Orders(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps({"status": "ready", "id": "order-17"}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    fastmcp = pytest.importorskip("fastmcp")
+    from optics_framework.helper.mcp_server import build_server
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Orders)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    try:
+        async with fastmcp.Client(build_server()) as client:
+            started = await client.call_tool("start_session", {
+                "driver": "playwright",
+                "capabilities": {"headless": True},
+                "api_data": {"api": {"collections": {"shop": {
+                    "name": "Shop",
+                    "base_url": f"http://127.0.0.1:{server.server_port}",
+                    "apis": {"get_order": {
+                        "name": "Get order",
+                        "endpoint": "/orders/17",
+                        "request": {"method": "GET"},
+                    }},
+                }}}},
+            })
+            session_id = started.content[0].text.split()[1]
+            try:
+                result = await client.call_tool("invoke_api", {
+                    "session_id": session_id,
+                    "api_identifier": "shop.get_order",
+                })
+            finally:
+                await client.call_tool("terminate_session", {"session_id": session_id})
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert not result.is_error
+    assert "order-17" in result.content[0].text
+
+
 async def _core_session(client, page):
     started = await client.call_tool(
         "start_session",
